@@ -37,4 +37,42 @@ describe("chunkTranscript", () => {
     expect(chunkTranscript(segments)).toHaveLength(1);
     expect(chunkTranscript(segments)[0]?.text).toBe("The policy changed last year.");
   });
+
+  it("splits a single segment that exceeds the character limit", () => {
+    const segments: TranscriptSegment[] = [
+      {
+        text: "alpha beta gamma delta epsilon zeta eta theta",
+        startMs: 0,
+        endMs: 20_000
+      }
+    ];
+
+    const chunks = chunkTranscript(segments, { targetChunkMs: 60_000, maxChars: 18 });
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.every((chunk) => chunk.text.length <= 18)).toBe(true);
+    expect(chunks.map((chunk) => chunk.text).join(" ")).toBe(
+      "alpha beta gamma delta epsilon zeta eta theta"
+    );
+    expect(chunks.every((chunk) => chunk.endMs > chunk.startMs)).toBe(true);
+  });
+
+  it("splits a single segment that exceeds the target duration", () => {
+    const segments: TranscriptSegment[] = [
+      {
+        text: "alpha beta gamma delta epsilon zeta",
+        startMs: 0,
+        endMs: 125_000
+      }
+    ];
+
+    const chunks = chunkTranscript(segments, { targetChunkMs: 60_000, maxChars: 500 });
+
+    expect(chunks).toHaveLength(3);
+    expect(chunks.every((chunk) => chunk.endMs - chunk.startMs <= 60_000)).toBe(true);
+    expect(chunks.every((chunk) => chunk.endMs > chunk.startMs)).toBe(true);
+    expect(chunks.map((chunk) => chunk.text).join(" ")).toBe(
+      "alpha beta gamma delta epsilon zeta"
+    );
+  });
 });

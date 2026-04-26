@@ -41,6 +41,35 @@ describe("shared schemas", () => {
     expect(parsed.sources).toHaveLength(2);
   });
 
+  it("rejects an inverted finding timestamp range", () => {
+    expect(() =>
+      FindingSchema.parse({
+        videoId: "abc123",
+        timestampStart: 20,
+        timestampEnd: 10,
+        originalClaim: "The API uses the old endpoint.",
+        updatedAnswer: "The current API uses the Responses endpoint.",
+        supersessionExplanation: "The newer docs replace the old endpoint guidance.",
+        sources: [
+          {
+            title: "API docs",
+            url: "https://example.com/docs",
+            publisher: "Example",
+            publishedAt: "2026-01-15"
+          },
+          {
+            title: "Migration guide",
+            url: "https://example.com/migrate",
+            publisher: "Example",
+            retrievedAt: "2026-04-25"
+          }
+        ],
+        confidence: "high",
+        outdatednessType: "version_sensitive"
+      })
+    ).toThrow();
+  });
+
   it("rejects oversized transcript chunk requests", () => {
     expect(() =>
       AnalyzeChunkRequestSchema.parse({

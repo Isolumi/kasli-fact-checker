@@ -49,17 +49,22 @@ export const OutdatednessTypeSchema = z.enum([
 
 export type OutdatednessType = z.infer<typeof OutdatednessTypeSchema>;
 
-export const FindingSchema = z.object({
-  videoId: z.string().min(1),
-  timestampStart: z.number().nonnegative(),
-  timestampEnd: z.number().positive(),
-  originalClaim: z.string().min(1),
-  updatedAnswer: z.string().min(1),
-  supersessionExplanation: z.string().min(1),
-  sources: z.array(EvidenceSourceSchema).min(2).max(3),
-  confidence: z.enum(["high"]),
-  outdatednessType: OutdatednessTypeSchema
-});
+export const FindingSchema = z
+  .object({
+    videoId: z.string().min(1),
+    timestampStart: z.number().nonnegative(),
+    timestampEnd: z.number().positive(),
+    originalClaim: z.string().min(1),
+    updatedAnswer: z.string().min(1),
+    supersessionExplanation: z.string().min(1),
+    sources: z.array(EvidenceSourceSchema).min(2).max(3),
+    confidence: z.enum(["high"]),
+    outdatednessType: OutdatednessTypeSchema
+  })
+  .refine((value) => value.timestampEnd > value.timestampStart, {
+    message: "timestampEnd must be greater than timestampStart",
+    path: ["timestampEnd"]
+  });
 
 export type Finding = z.infer<typeof FindingSchema>;
 
