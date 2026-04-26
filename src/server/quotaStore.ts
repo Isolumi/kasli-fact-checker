@@ -12,8 +12,8 @@ export class MemoryQuotaStore implements QuotaStore {
   private readonly usage = new Map<string, UsageBucket>();
 
   constructor(private readonly dailyLimit: number) {
-    if (!Number.isFinite(dailyLimit) || dailyLimit <= 0) {
-      throw new Error("dailyLimit must be a positive finite number.");
+    if (!Number.isInteger(dailyLimit) || dailyLimit <= 0) {
+      throw new Error("dailyLimit must be a positive finite integer.");
     }
   }
 

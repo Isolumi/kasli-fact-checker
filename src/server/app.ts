@@ -14,29 +14,45 @@ export interface CreateAppOptions {
   extensionOrigin?: string;
 }
 
-interface JsonBodyError {
-  type?: string;
+interface BodyParserHttpError {
+  status?: number;
+  statusCode?: number;
+  type: string;
 }
 
-function isJsonBodyError(error: unknown): error is JsonBodyError {
+function getHttpErrorStatus(error: { status?: number; statusCode?: number }): number | null {
+  const status = error.status ?? error.statusCode;
+  if (typeof status !== "number") {
+    return null;
+  }
+
+  return Number.isInteger(status) && status >= 400 && status < 500 ? status : null;
+}
+
+function isBodyParserHttpError(error: unknown): error is BodyParserHttpError {
   if (typeof error !== "object" || error === null) {
     return false;
   }
 
-  return (
-    "type" in error &&
-    (error.type === "entity.parse.failed" || error.type === "entity.too.large")
-  );
+  const candidate = error as BodyParserHttpError;
+  return typeof candidate.type === "string" && getHttpErrorStatus(candidate) !== null;
 }
 
-const jsonBodyErrorHandler: ErrorRequestHandler = (error, _request, response, next) => {
-  if (!isJsonBodyError(error)) {
+const bodyParserErrorHandler: ErrorRequestHandler = (error, _request, response, next) => {
+  if (!isBodyParserHttpError(error)) {
     next(error);
     return;
   }
 
-  if (error.type === "entity.too.large") {
+  const status = getHttpErrorStatus(error);
+
+  if (error.type === "entity.too.large" || status === 413) {
     response.status(413).json({ error: "payload_too_large" });
+    return;
+  }
+
+  if (error.type.endsWith(".unsupported") || status === 415) {
+    response.status(415).json({ error: "unsupported_media_type" });
     return;
   }
 
@@ -46,7 +62,6 @@ const jsonBodyErrorHandler: ErrorRequestHandler = (error, _request, response, ne
 export function createApp(options: CreateAppOptions) {
   const app = express();
 
-  app.use(express.json({ limit: "32kb" }));
   app.use(
     cors({
       origin: options.extensionOrigin ?? true,
@@ -54,6 +69,7 @@ export function createApp(options: CreateAppOptions) {
       allowedHeaders: ["Content-Type", "Authorization"]
     })
   );
+  app.use(express.json({ limit: "32kb" }));
 
   app.get("/health", (_request, response) => {
     response.json({ ok: true });
@@ -97,7 +113,7 @@ export function createApp(options: CreateAppOptions) {
     }
   });
 
-  app.use(jsonBodyErrorHandler);
+  app.use(bodyParserErrorHandler);
 
   return app;
 }

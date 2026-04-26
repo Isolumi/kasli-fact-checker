@@ -172,6 +172,25 @@ describe("POST /api/analyze-chunk", () => {
     expect(analyzeChunk).not.toHaveBeenCalled();
   });
 
+  it("returns generic JSON and CORS headers for unsupported JSON charsets", async () => {
+    const { app, analyzeChunk } = createRouteApp();
+
+    const response = await request(app)
+      .post("/api/analyze-chunk")
+      .set("Origin", "https://extension.example")
+      .set("Authorization", "Bearer good-token")
+      .set("Content-Type", "application/json; charset=bogus")
+      .send("{}");
+
+    expect(response.status).toBe(415);
+    expect(response.type).toBe("application/json");
+    expect(response.headers["access-control-allow-origin"]).toBe("https://extension.example");
+    expect(response.body).toEqual({ error: "unsupported_media_type" });
+    expect(response.text).not.toContain("UnsupportedMediaTypeError");
+    expect(response.text).not.toContain("src/server");
+    expect(analyzeChunk).not.toHaveBeenCalled();
+  });
+
   it("enforces per-user quota", async () => {
     const highConfidenceProvider = createHighConfidenceProvider();
     const app = createApp({
@@ -257,5 +276,6 @@ describe("MemoryQuotaStore", () => {
     expect(() => new MemoryQuotaStore(-1)).toThrow("positive finite");
     expect(() => new MemoryQuotaStore(Number.NaN)).toThrow("positive finite");
     expect(() => new MemoryQuotaStore(Number.POSITIVE_INFINITY)).toThrow("positive finite");
+    expect(() => new MemoryQuotaStore(1.5)).toThrow("positive finite");
   });
 });
