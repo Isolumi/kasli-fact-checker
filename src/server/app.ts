@@ -1,5 +1,6 @@
 import cors from "cors";
 import express from "express";
+import type { ErrorRequestHandler } from "express";
 import { AnalyzeChunkRequestSchema, AnalyzeChunkResponseSchema } from "../shared";
 import type { AuthVerifier } from "./auth";
 import { readBearerToken } from "./auth";
@@ -12,6 +13,35 @@ export interface CreateAppOptions {
   evidenceProvider: EvidenceProvider;
   extensionOrigin?: string;
 }
+
+interface JsonBodyError {
+  type?: string;
+}
+
+function isJsonBodyError(error: unknown): error is JsonBodyError {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+
+  return (
+    "type" in error &&
+    (error.type === "entity.parse.failed" || error.type === "entity.too.large")
+  );
+}
+
+const jsonBodyErrorHandler: ErrorRequestHandler = (error, _request, response, next) => {
+  if (!isJsonBodyError(error)) {
+    next(error);
+    return;
+  }
+
+  if (error.type === "entity.too.large") {
+    response.status(413).json({ error: "payload_too_large" });
+    return;
+  }
+
+  response.status(400).json({ error: "invalid_request" });
+};
 
 export function createApp(options: CreateAppOptions) {
   const app = express();
@@ -66,6 +96,8 @@ export function createApp(options: CreateAppOptions) {
       response.status(502).json({ error: "analysis_failed" });
     }
   });
+
+  app.use(jsonBodyErrorHandler);
 
   return app;
 }

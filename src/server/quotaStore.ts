@@ -11,7 +11,11 @@ interface UsageBucket {
 export class MemoryQuotaStore implements QuotaStore {
   private readonly usage = new Map<string, UsageBucket>();
 
-  constructor(private readonly dailyLimit: number) {}
+  constructor(private readonly dailyLimit: number) {
+    if (!Number.isFinite(dailyLimit) || dailyLimit <= 0) {
+      throw new Error("dailyLimit must be a positive finite number.");
+    }
+  }
 
   async consume(userId: string): Promise<boolean> {
     const bucket = this.getBucket(userId);
