@@ -5,16 +5,23 @@ export interface ToastOptions {
 }
 
 export function showFindingToast(finding: Finding, options: ToastOptions = {}): void {
-  document.querySelector("[data-kasli-toast]")?.remove();
+  document.querySelector("[data-kasli-toast-container]")?.remove();
+
+  const container = document.createElement("div");
+  container.dataset.kasliToastContainer = "true";
+  container.style.position = "fixed";
+  container.style.right = "16px";
+  container.style.bottom = "16px";
+  container.style.zIndex = "2147483647";
+  container.style.display = "flex";
+  container.style.alignItems = "stretch";
+  container.style.gap = "6px";
+  container.style.maxWidth = "320px";
 
   const toast = document.createElement("button");
   toast.type = "button";
   toast.dataset.kasliToast = "true";
   toast.setAttribute("aria-label", `Updated info found for claim: ${finding.originalClaim}`);
-  toast.style.position = "fixed";
-  toast.style.right = "16px";
-  toast.style.bottom = "16px";
-  toast.style.zIndex = "2147483647";
   toast.style.maxWidth = "280px";
   toast.style.padding = "10px 12px";
   toast.style.border = "1px solid rgba(255, 255, 255, 0.14)";
@@ -33,30 +40,23 @@ export function showFindingToast(finding: Finding, options: ToastOptions = {}): 
   message.textContent = "Updated info found";
   message.style.flex = "1";
 
-  const closeControl = document.createElement("span");
-  closeControl.dataset.kasliToastClose = "true";
-  closeControl.textContent = "Dismiss";
-  closeControl.setAttribute("role", "button");
-  closeControl.tabIndex = 0;
-  closeControl.setAttribute("aria-label", "Dismiss updated info toast");
-  closeControl.style.border = "1px solid rgba(255, 255, 255, 0.24)";
-  closeControl.style.borderRadius = "6px";
-  closeControl.style.background = "transparent";
-  closeControl.style.color = "#ffffff";
-  closeControl.style.padding = "2px 6px";
-  closeControl.style.font = "500 12px/1.4 system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-  closeControl.style.cursor = "pointer";
+  const closeButton = document.createElement("button");
+  closeButton.type = "button";
+  closeButton.dataset.kasliToastClose = "true";
+  closeButton.textContent = "Dismiss";
+  closeButton.setAttribute("aria-label", "Dismiss updated info toast");
+  closeButton.style.border = "1px solid rgba(255, 255, 255, 0.14)";
+  closeButton.style.borderRadius = "8px";
+  closeButton.style.background = "#171717";
+  closeButton.style.color = "#ffffff";
+  closeButton.style.padding = "10px 8px";
+  closeButton.style.font = "500 12px/1.4 system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  closeButton.style.cursor = "pointer";
+  closeButton.style.boxShadow = "0 8px 24px rgba(0, 0, 0, 0.24)";
 
-  closeControl.addEventListener("click", (event) => {
+  closeButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    toast.remove();
-  });
-  closeControl.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      event.stopPropagation();
-      toast.remove();
-    }
+    container.remove();
   });
 
   toast.addEventListener("click", () => {
@@ -66,9 +66,10 @@ export function showFindingToast(finding: Finding, options: ToastOptions = {}): 
     } catch (error) {
       console.error(error);
     }
-    toast.remove();
+    container.remove();
   });
 
-  toast.append(message, closeControl);
-  document.body.append(toast);
+  toast.append(message);
+  container.append(toast, closeButton);
+  document.body.append(container);
 }

@@ -51,6 +51,7 @@ function createFindingArticle(finding: Finding): HTMLElement {
     createFindingSection("Original claim", finding.originalClaim),
     createFindingSection("Updated answer", finding.updatedAnswer),
     createFindingSection("Why it changed", finding.supersessionExplanation),
+    createFindingSection("Confidence", finding.confidence),
     createSourcesList(finding)
   );
 

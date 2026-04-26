@@ -37,6 +37,8 @@ describe("renderFindingsPanel", () => {
     });
 
     expect(root.textContent).toContain("Old claim.");
+    expect(root.textContent).toContain("Confidence");
+    expect(root.textContent).toContain("high");
     expect(root.querySelectorAll("a")).toHaveLength(2);
   });
 

@@ -36,6 +36,8 @@ describe("showFindingToast", () => {
     const toast = document.querySelector("[data-kasli-toast]");
     expect(toast?.tagName).toBe("BUTTON");
     expect(toast?.textContent).toContain("Updated info found");
+    expect(toast?.querySelector("[data-kasli-toast-close]")).toBeNull();
+    expect(toast?.querySelector("button, [role='button'], [tabindex]")).toBeNull();
 
     toast?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(sendMessage).toHaveBeenCalledWith({ type: "OPEN_FINDINGS_PANEL" });
@@ -48,11 +50,13 @@ describe("showFindingToast", () => {
     showFindingToast(finding, { sendMessage });
 
     expect(document.querySelectorAll("[data-kasli-toast]")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-kasli-toast-container]")).toHaveLength(1);
 
     const closeButton = document.querySelector("[data-kasli-toast-close]");
     closeButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 
     expect(document.querySelector("[data-kasli-toast]")).toBeNull();
+    expect(document.querySelector("[data-kasli-toast-container]")).toBeNull();
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
