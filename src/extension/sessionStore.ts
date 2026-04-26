@@ -1,4 +1,4 @@
-import type { ExtensionSessionState } from "./messages";
+import type { ExtensionSessionState, PendingTranscriptBatch } from "./messages";
 
 const STORAGE_KEY = "kasliSession";
 
@@ -16,12 +16,32 @@ function createInitialState(): ExtensionSessionState {
 }
 
 function cloneState(state: ExtensionSessionState): ExtensionSessionState {
+  const pendingTranscriptBatch = clonePendingTranscriptBatch(state.pendingTranscriptBatch);
+
   return {
-    ...state,
+    status: state.status,
+    ...(state.activeVideoId ? { activeVideoId: state.activeVideoId } : {}),
     findings: state.findings.map((finding) => ({
       ...finding,
       sources: finding.sources.map((source) => ({ ...source }))
-    }))
+    })),
+    ...(pendingTranscriptBatch ? { pendingTranscriptBatch } : {})
+  };
+}
+
+function clonePendingTranscriptBatch(
+  pendingTranscriptBatch: PendingTranscriptBatch | undefined
+): PendingTranscriptBatch | undefined {
+  if (!pendingTranscriptBatch) {
+    return undefined;
+  }
+
+  return {
+    tabId: pendingTranscriptBatch.tabId,
+    videoId: pendingTranscriptBatch.videoId,
+    ...(pendingTranscriptBatch.title ? { title: pendingTranscriptBatch.title } : {}),
+    ...(pendingTranscriptBatch.channel ? { channel: pendingTranscriptBatch.channel } : {}),
+    chunks: pendingTranscriptBatch.chunks.map((chunk) => ({ ...chunk }))
   };
 }
 

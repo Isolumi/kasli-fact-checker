@@ -6,6 +6,14 @@ export interface VideoMetadata {
   channel?: string;
 }
 
+export interface PendingTranscriptBatch {
+  tabId: number;
+  videoId: string;
+  title?: string;
+  channel?: string;
+  chunks: TranscriptChunk[];
+}
+
 export type ContentToWorkerMessage =
   | { type: "VIDEO_CHANGED"; payload: VideoMetadata }
   | { type: "TRANSCRIPT_CHUNKS"; payload: VideoMetadata & { chunks: TranscriptChunk[] } }
@@ -22,4 +30,5 @@ export interface ExtensionSessionState {
   status: ScanStatus;
   activeVideoId?: string;
   findings: Finding[];
+  pendingTranscriptBatch?: PendingTranscriptBatch;
 }

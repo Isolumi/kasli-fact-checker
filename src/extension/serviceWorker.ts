@@ -4,6 +4,7 @@ import { API_BASE_URL } from "./config";
 import type {
   ContentToWorkerMessage,
   ExtensionSessionState,
+  PendingTranscriptBatch,
   WorkerToContentMessage
 } from "./messages";
 import { createChromeSessionStore, type SessionStore } from "./sessionStore";
@@ -28,18 +29,22 @@ interface ScanCoordinatorOptions {
   sendToTab: (tabId: number, message: WorkerToContentMessage) => void;
 }
 
-interface PendingTranscriptBatch {
-  tabId: number;
-  payload: TranscriptPayload;
+interface ScanToken {
+  videoId: string;
+  generation: number;
 }
 
 export function createScanCoordinator(options: ScanCoordinatorOptions) {
   let scanQueue: Promise<void> = Promise.resolve();
-  let pendingBatch: PendingTranscriptBatch | null = null;
+  let writeQueue: Promise<void> = Promise.resolve();
+  let activeGeneration = 0;
+  let activeVideoId: string | undefined;
   const processedChunkIdsByVideo = new Map<string, Set<string>>();
 
   async function setState(state: ExtensionSessionState) {
-    await options.store.setState(state);
+    const run = writeQueue.catch(() => undefined).then(() => options.store.setState(state));
+    writeQueue = run.catch(() => undefined);
+    await run;
   }
 
   function enqueueScan(work: () => Promise<void>) {
@@ -56,8 +61,39 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
     }
   }
 
-  async function getCurrentStateForVideo(videoId: string) {
+  function createScanToken(videoId: string): ScanToken | null {
+    if (activeVideoId !== undefined && activeVideoId !== videoId) {
+      return null;
+    }
+
+    return {
+      videoId,
+      generation: activeGeneration
+    };
+  }
+
+  function isScanTokenCurrent(token: ScanToken) {
+    return (
+      token.generation === activeGeneration &&
+      (activeVideoId === undefined || activeVideoId === token.videoId)
+    );
+  }
+
+  function invalidateActiveVideo(videoId: string) {
+    activeGeneration += 1;
+    activeVideoId = videoId;
+  }
+
+  async function getCurrentStateForVideo(videoId: string, token?: ScanToken) {
+    if (token && !isScanTokenCurrent(token)) {
+      return null;
+    }
+
     const current = await options.store.getState();
+
+    if (token && !isScanTokenCurrent(token)) {
+      return null;
+    }
 
     if (current.activeVideoId !== undefined && current.activeVideoId !== videoId) {
       return null;
@@ -77,25 +113,56 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
     return processedChunkIds;
   }
 
-  async function setSignedOutWithPendingChunks(tabId: number, payload: TranscriptPayload) {
-    const current = await getCurrentStateForVideo(payload.videoId);
+  async function setStateIfScanCurrent(token: ScanToken, state: ExtensionSessionState) {
+    if (!isScanTokenCurrent(token)) {
+      return false;
+    }
+
+    await setState(state);
+
+    if (!isScanTokenCurrent(token)) {
+      await repairStaleWrite(token);
+      return false;
+    }
+
+    return true;
+  }
+
+  async function repairStaleWrite(token: ScanToken) {
+    await writeQueue.catch(() => undefined);
+
+    const current = await options.store.getState();
+
+    if (current.activeVideoId === token.videoId && activeVideoId && activeVideoId !== token.videoId) {
+      await setState({
+        status: "scanning",
+        activeVideoId,
+        findings: []
+      });
+    }
+  }
+
+  async function setSignedOutWithPendingChunks(
+    tabId: number,
+    payload: TranscriptPayload,
+    token: ScanToken
+  ) {
+    const current = await getCurrentStateForVideo(payload.videoId, token);
 
     if (!current) {
       return;
     }
 
-    pendingBatch =
-      pendingBatch?.payload.videoId === payload.videoId
-        ? {
-            tabId,
-            payload: mergeTranscriptPayload(pendingBatch.payload, payload)
-          }
-        : { tabId, payload };
+    const pendingTranscriptBatch =
+      current.pendingTranscriptBatch?.videoId === payload.videoId
+        ? mergePendingTranscriptBatch(current.pendingTranscriptBatch, tabId, payload)
+        : toPendingTranscriptBatch(tabId, payload);
 
-    await setState({
+    await setStateIfScanCurrent(token, {
       status: "signed_out",
       activeVideoId: payload.videoId,
-      findings: current.activeVideoId === payload.videoId ? current.findings : []
+      findings: current.activeVideoId === payload.videoId ? current.findings : [],
+      pendingTranscriptBatch
     });
   }
 
@@ -108,8 +175,13 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
     });
   }
 
-  async function commitAnalysisError(videoId: string, status: ExtensionSessionState["status"], findings: Finding[]) {
-    const current = await getCurrentStateForVideo(videoId);
+  async function commitAnalysisError(
+    videoId: string,
+    status: ExtensionSessionState["status"],
+    findings: Finding[],
+    token: ScanToken
+  ) {
+    const current = await getCurrentStateForVideo(videoId, token);
 
     if (!current) {
       return;
@@ -118,7 +190,7 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
     const currentFindings = current.activeVideoId === videoId ? current.findings : [];
     const merged = mergeFindings(currentFindings, findings);
 
-    await setState({
+    await setStateIfScanCurrent(token, {
       status,
       activeVideoId: videoId,
       findings: merged.findings
@@ -128,9 +200,10 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
   async function processTranscriptChunks(
     tabId: number,
     payload: TranscriptPayload,
-    accessToken: string | null
+    accessToken: string | null,
+    token: ScanToken
   ) {
-    const currentBeforeToken = await getCurrentStateForVideo(payload.videoId);
+    const currentBeforeToken = await getCurrentStateForVideo(payload.videoId, token);
 
     if (!currentBeforeToken) {
       return;
@@ -143,32 +216,43 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
       return;
     }
 
-    const token = accessToken ?? (await getAccessToken(false));
+    const accessTokenValue = accessToken ?? (await getAccessToken(false));
 
-    if (!token) {
-      await setSignedOutWithPendingChunks(tabId, {
-        ...payload,
-        chunks: chunksToAnalyze
-      });
+    if (!isScanTokenCurrent(token)) {
       return;
     }
 
-    const currentBeforeScan = await getCurrentStateForVideo(payload.videoId);
+    if (!accessTokenValue) {
+      await setSignedOutWithPendingChunks(tabId, {
+        ...payload,
+        chunks: chunksToAnalyze
+      }, token);
+      return;
+    }
+
+    const currentBeforeScan = await getCurrentStateForVideo(payload.videoId, token);
 
     if (!currentBeforeScan) {
       return;
     }
 
-    await setState({
-      status: "scanning",
-      activeVideoId: payload.videoId,
-      findings: currentBeforeScan.activeVideoId === payload.videoId ? currentBeforeScan.findings : []
-    });
+    if (
+      !(await setStateIfScanCurrent(token, {
+        status: "scanning",
+        activeVideoId: payload.videoId,
+        findings: currentBeforeScan.activeVideoId === payload.videoId ? currentBeforeScan.findings : [],
+        ...(currentBeforeScan.pendingTranscriptBatch
+          ? { pendingTranscriptBatch: currentBeforeScan.pendingTranscriptBatch }
+          : {})
+      }))
+    ) {
+      return;
+    }
 
     const newFindings: Finding[] = [];
 
     for (const chunk of chunksToAnalyze) {
-      const currentBeforeChunk = await getCurrentStateForVideo(payload.videoId);
+      const currentBeforeChunk = await getCurrentStateForVideo(payload.videoId, token);
 
       if (!currentBeforeChunk) {
         return;
@@ -184,11 +268,11 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
       try {
         const result = await options.analyzeChunk({
           apiBaseUrl: options.apiBaseUrl,
-          accessToken: token,
+          accessToken: accessTokenValue,
           request
         });
 
-        const currentAfterChunk = await getCurrentStateForVideo(payload.videoId);
+        const currentAfterChunk = await getCurrentStateForVideo(payload.videoId, token);
 
         if (!currentAfterChunk) {
           return;
@@ -201,13 +285,14 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
         await commitAnalysisError(
           payload.videoId,
           message === "quota_reached" ? "quota_reached" : "scan_unavailable",
-          newFindings
+          newFindings,
+          token
         );
         return;
       }
     }
 
-    const currentBeforeCommit = await getCurrentStateForVideo(payload.videoId);
+    const currentBeforeCommit = await getCurrentStateForVideo(payload.videoId, token);
 
     if (!currentBeforeCommit) {
       return;
@@ -217,11 +302,19 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
       currentBeforeCommit.activeVideoId === payload.videoId ? currentBeforeCommit.findings : [];
     const merged = mergeFindings(currentFindings, newFindings);
 
-    await setState({
-      status: merged.findings.length > 0 ? "findings_available" : "no_findings",
-      activeVideoId: payload.videoId,
-      findings: merged.findings
-    });
+    if (
+      !(await setStateIfScanCurrent(token, {
+        status: merged.findings.length > 0 ? "findings_available" : "no_findings",
+        activeVideoId: payload.videoId,
+        findings: merged.findings
+      }))
+    ) {
+      return;
+    }
+
+    if (!isScanTokenCurrent(token)) {
+      return;
+    }
 
     if (merged.added.length > 0) {
       options.sendToTab(tabId, {
@@ -233,9 +326,7 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
 
   return {
     async handleVideoChanged(payload: { videoId: string }) {
-      if (pendingBatch?.payload.videoId !== payload.videoId) {
-        pendingBatch = null;
-      }
+      invalidateActiveVideo(payload.videoId);
       processedChunkIdsByVideo.clear();
 
       await setState({
@@ -246,7 +337,13 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
     },
 
     async handleNoTranscript(payload: { videoId: string }) {
-      await setState({
+      const token = createScanToken(payload.videoId);
+
+      if (!token || !(await getCurrentStateForVideo(payload.videoId, token))) {
+        return;
+      }
+
+      await setStateIfScanCurrent(token, {
         status: "no_transcript",
         activeVideoId: payload.videoId,
         findings: []
@@ -255,38 +352,63 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
 
     async handleSignIn() {
       return enqueueScan(async () => {
-        const token = await getAccessToken(true);
+        const tokenValue = await getAccessToken(true);
 
-        if (!token) {
+        if (!tokenValue) {
           const current = await options.store.getState();
           await setState({
             status: "signed_out",
             ...(current.activeVideoId ? { activeVideoId: current.activeVideoId } : {}),
-            findings: current.findings
+            findings: current.findings,
+            ...(current.pendingTranscriptBatch
+              ? { pendingTranscriptBatch: current.pendingTranscriptBatch }
+              : {})
           });
           return;
         }
 
-        const pending = pendingBatch;
+        const current = await options.store.getState();
+        const pending = current.pendingTranscriptBatch;
 
         if (!pending) {
           await setNoFindingsAfterSignIn();
           return;
         }
 
-        pendingBatch = null;
-
-        if (!(await getCurrentStateForVideo(pending.payload.videoId))) {
+        if (current.activeVideoId !== undefined && current.activeVideoId !== pending.videoId) {
           await setNoFindingsAfterSignIn();
           return;
         }
 
-        await processTranscriptChunks(pending.tabId, pending.payload, token);
+        const token = createScanToken(pending.videoId);
+
+        if (!token) {
+          await setNoFindingsAfterSignIn();
+          return;
+        }
+
+        await processTranscriptChunks(
+          pending.tabId,
+          {
+            videoId: pending.videoId,
+            ...(pending.title ? { title: pending.title } : {}),
+            ...(pending.channel ? { channel: pending.channel } : {}),
+            chunks: pending.chunks
+          },
+          tokenValue,
+          token
+        );
       });
     },
 
     async handleTranscriptChunks(tabId: number, payload: TranscriptPayload) {
-      return enqueueScan(() => processTranscriptChunks(tabId, payload, null));
+      const token = createScanToken(payload.videoId);
+
+      if (!token) {
+        return;
+      }
+
+      return enqueueScan(() => processTranscriptChunks(tabId, payload, null, token));
     },
 
     async pauseVideo(videoId: string) {
@@ -307,7 +429,7 @@ export function registerServiceWorker() {
     analyzeChunk: defaultAnalyzeChunk,
     store: createChromeSessionStore(),
     sendToTab(tabId, message) {
-      chrome.tabs.sendMessage(tabId, message);
+      void chrome.tabs.sendMessage(tabId, message).catch(console.error);
     }
   });
 
@@ -351,29 +473,51 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
   registerServiceWorker();
 }
 
-function mergeTranscriptPayload(
-  current: TranscriptPayload,
+function toPendingTranscriptBatch(
+  tabId: number,
+  payload: TranscriptPayload
+): PendingTranscriptBatch {
+  return {
+    tabId,
+    videoId: payload.videoId,
+    ...(payload.title ? { title: payload.title } : {}),
+    ...(payload.channel ? { channel: payload.channel } : {}),
+    chunks: payload.chunks.map((chunk) => ({ ...chunk }))
+  };
+}
+
+function mergePendingTranscriptBatch(
+  current: PendingTranscriptBatch,
+  tabId: number,
   next: TranscriptPayload
-): TranscriptPayload {
-  const chunks = [...current.chunks];
-  const chunkIds = new Set(chunks.map((chunk) => chunk.chunkId));
-
-  for (const chunk of next.chunks) {
-    if (!chunkIds.has(chunk.chunkId)) {
-      chunkIds.add(chunk.chunkId);
-      chunks.push(chunk);
-    }
-  }
-
+): PendingTranscriptBatch {
   const title = next.title ?? current.title;
   const channel = next.channel ?? current.channel;
 
   return {
+    tabId,
     videoId: next.videoId,
     ...(title ? { title } : {}),
     ...(channel ? { channel } : {}),
-    chunks
+    chunks: mergeTranscriptChunks(current.chunks, next.chunks)
   };
+}
+
+function mergeTranscriptChunks(
+  currentChunks: TranscriptChunk[],
+  nextChunks: TranscriptChunk[]
+): TranscriptChunk[] {
+  const chunks = currentChunks.map((chunk) => ({ ...chunk }));
+  const chunkIds = new Set(chunks.map((chunk) => chunk.chunkId));
+
+  for (const chunk of nextChunks) {
+    if (!chunkIds.has(chunk.chunkId)) {
+      chunkIds.add(chunk.chunkId);
+      chunks.push({ ...chunk });
+    }
+  }
+
+  return chunks;
 }
 
 function mergeFindings(existing: Finding[], incoming: Finding[]) {

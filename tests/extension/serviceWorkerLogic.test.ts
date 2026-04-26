@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createScanCoordinator } from "../../src/extension/serviceWorker";
-import { createMemorySessionStore } from "../../src/extension/sessionStore";
+import { createMemorySessionStore, type SessionStore } from "../../src/extension/sessionStore";
+import type { ExtensionSessionState } from "../../src/extension/messages";
 import type { Finding, TranscriptChunk } from "../../src/shared";
 
 const chunks: TranscriptChunk[] = [
@@ -45,6 +46,51 @@ function createFinding(videoId: string, timestampStart: number, originalClaim: s
     ],
     confidence: "high",
     outdatednessType: "version_sensitive"
+  };
+}
+
+function cloneState<T>(state: T): T {
+  return JSON.parse(JSON.stringify(state)) as T;
+}
+
+function createDelayedSessionStore(seed: ExtensionSessionState) {
+  let state = cloneState(seed);
+  const pendingSetResolvers: Array<() => void> = [];
+
+  const store: SessionStore = {
+    async getState() {
+      return cloneState(state);
+    },
+    async setState(nextState) {
+      await new Promise<void>((resolve) => {
+        pendingSetResolvers.push(resolve);
+      });
+      state = cloneState(nextState);
+    },
+    async clearVideo(videoId) {
+      if (state.activeVideoId === videoId) {
+        state = {
+          status: "no_findings",
+          findings: []
+        };
+      }
+    }
+  };
+
+  return {
+    store,
+    releaseNextSet() {
+      const resolve = pendingSetResolvers.shift();
+
+      if (!resolve) {
+        throw new Error("No delayed setState call is pending.");
+      }
+
+      resolve();
+    },
+    pendingSetCount() {
+      return pendingSetResolvers.length;
+    }
   };
 }
 
@@ -170,6 +216,68 @@ describe("createScanCoordinator", () => {
     expect(sendToTab).not.toHaveBeenCalled();
   });
 
+  it("keeps the newer active video when stale storage writes resolve late", async () => {
+    const delayedStore = createDelayedSessionStore({
+      status: "scanning",
+      activeVideoId: "video-a",
+      findings: []
+    });
+    const sendToTab = vi.fn();
+    const analyzeChunk = vi.fn().mockResolvedValue({
+      findings: [createFinding("video-a", 0, "Old video claim.")]
+    });
+
+    const coordinator = createScanCoordinator({
+      apiBaseUrl: "http://localhost:8787",
+      getAccessToken: async () => "token",
+      analyzeChunk,
+      store: delayedStore.store,
+      sendToTab
+    });
+
+    const scan = coordinator.handleTranscriptChunks(7, {
+      videoId: "video-a",
+      chunks: [createChunk("0-30000", 0, "Old video claim.")]
+    });
+    await vi.waitFor(() => expect(delayedStore.pendingSetCount()).toBe(1));
+
+    const videoChanged = coordinator.handleVideoChanged({ videoId: "video-b" });
+    delayedStore.releaseNextSet();
+    await vi.waitFor(() => expect(delayedStore.pendingSetCount()).toBe(1));
+    delayedStore.releaseNextSet();
+
+    await Promise.all([scan, videoChanged]);
+
+    expect(await delayedStore.store.getState()).toEqual({
+      status: "scanning",
+      activeVideoId: "video-b",
+      findings: []
+    });
+    expect(analyzeChunk).not.toHaveBeenCalled();
+    expect(sendToTab).not.toHaveBeenCalled();
+  });
+
+  it("ignores stale no-transcript messages after a newer video becomes active", async () => {
+    const store = createMemorySessionStore();
+    const coordinator = createScanCoordinator({
+      apiBaseUrl: "http://localhost:8787",
+      getAccessToken: async () => "token",
+      analyzeChunk: async () => ({ findings: [] }),
+      store,
+      sendToTab: vi.fn()
+    });
+
+    await coordinator.handleVideoChanged({ videoId: "video-a" });
+    await coordinator.handleVideoChanged({ videoId: "video-b" });
+    await coordinator.handleNoTranscript({ videoId: "video-a" });
+
+    expect(await store.getState()).toEqual({
+      status: "scanning",
+      activeVideoId: "video-b",
+      findings: []
+    });
+  });
+
   it("preserves findings from concurrent same-video batches", async () => {
     const store = createMemorySessionStore();
     const sendToTab = vi.fn();
@@ -275,6 +383,63 @@ describe("createScanCoordinator", () => {
     );
     expect((await store.getState()).status).toBe("findings_available");
     expect((await store.getState()).findings).toEqual([finding]);
+    expect((await store.getState()).pendingTranscriptBatch).toBeUndefined();
+    expect(sendToTab).toHaveBeenCalledWith(7, {
+      type: "FINDINGS_UPDATED",
+      payload: { videoId: "abc123", findings: [finding] }
+    });
+  });
+
+  it("replays persisted signed-out chunks after a service worker restart", async () => {
+    const store = createMemorySessionStore();
+    const firstCoordinator = createScanCoordinator({
+      apiBaseUrl: "http://localhost:8787",
+      getAccessToken: async () => null,
+      analyzeChunk: async () => ({ findings: [] }),
+      store,
+      sendToTab: vi.fn()
+    });
+
+    await firstCoordinator.handleTranscriptChunks(7, {
+      videoId: "abc123",
+      title: "Demo",
+      channel: "Demo channel",
+      chunks
+    });
+
+    expect((await store.getState()).pendingTranscriptBatch).toEqual({
+      tabId: 7,
+      videoId: "abc123",
+      title: "Demo",
+      channel: "Demo channel",
+      chunks
+    });
+
+    const finding = createFinding("abc123", 0, "This API only supports the old endpoint.");
+    const sendToTab = vi.fn();
+    const analyzeChunk = vi.fn().mockResolvedValue({ findings: [finding] });
+    const secondCoordinator = createScanCoordinator({
+      apiBaseUrl: "http://localhost:8787",
+      getAccessToken: async () => "token",
+      analyzeChunk,
+      store,
+      sendToTab
+    });
+
+    await secondCoordinator.handleSignIn();
+
+    expect(analyzeChunk).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accessToken: "token",
+        request: expect.objectContaining({
+          videoTitle: "Demo",
+          channelName: "Demo channel"
+        })
+      })
+    );
+    expect((await store.getState()).status).toBe("findings_available");
+    expect((await store.getState()).findings).toEqual([finding]);
+    expect((await store.getState()).pendingTranscriptBatch).toBeUndefined();
     expect(sendToTab).toHaveBeenCalledWith(7, {
       type: "FINDINGS_UPDATED",
       payload: { videoId: "abc123", findings: [finding] }

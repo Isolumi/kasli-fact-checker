@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createMemorySessionStore } from "../../src/extension/sessionStore";
 import type { ExtensionSessionState } from "../../src/extension/messages";
-import type { Finding } from "../../src/shared";
+import type { Finding, TranscriptChunk } from "../../src/shared";
 
 const finding: Finding = {
   videoId: "abc123",
@@ -26,6 +26,13 @@ const finding: Finding = {
   ],
   confidence: "high",
   outdatednessType: "event_status"
+};
+
+const pendingChunk: TranscriptChunk = {
+  chunkId: "0-30000",
+  startMs: 0,
+  endMs: 30_000,
+  text: "Pending claim"
 };
 
 describe("memory session store", () => {
@@ -91,6 +98,52 @@ describe("memory session store", () => {
       status: "findings_available",
       activeVideoId: "abc123",
       findings: []
+    });
+  });
+
+  it("deep clones pending transcript batches", async () => {
+    const store = createMemorySessionStore();
+    const nextState: ExtensionSessionState = {
+      status: "signed_out",
+      activeVideoId: "abc123",
+      findings: [],
+      pendingTranscriptBatch: {
+        tabId: 7,
+        videoId: "abc123",
+        title: "Demo",
+        channel: "Demo channel",
+        chunks: [pendingChunk]
+      }
+    };
+
+    await store.setState(nextState);
+
+    nextState.pendingTranscriptBatch?.chunks.push({
+      chunkId: "30000-60000",
+      startMs: 30_000,
+      endMs: 60_000,
+      text: "Mutated pending claim"
+    });
+
+    const returnedState = await store.getState();
+    returnedState.pendingTranscriptBatch?.chunks.push({
+      chunkId: "60000-90000",
+      startMs: 60_000,
+      endMs: 90_000,
+      text: "Another mutation"
+    });
+
+    expect(await store.getState()).toEqual({
+      status: "signed_out",
+      activeVideoId: "abc123",
+      findings: [],
+      pendingTranscriptBatch: {
+        tabId: 7,
+        videoId: "abc123",
+        title: "Demo",
+        channel: "Demo channel",
+        chunks: [pendingChunk]
+      }
     });
   });
 
