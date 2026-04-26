@@ -35,8 +35,14 @@ export function renderPopup(root: HTMLElement, state: ExtensionSessionState): vo
   button.style.cursor = "pointer";
   button.addEventListener("click", () => {
     const type = state.status === "signed_out" ? "SIGN_IN" : "OPEN_FINDINGS_PANEL";
-    chrome.runtime.sendMessage({ type });
-    window.close();
+    try {
+      Promise.resolve(chrome.runtime.sendMessage({ type }))
+        .catch(console.error)
+        .finally(() => window.close());
+    } catch (error) {
+      console.error(error);
+      window.close();
+    }
   });
 
   root.append(title, status, button);
@@ -89,4 +95,6 @@ async function loadPopup(): Promise<void> {
   }
 }
 
-void loadPopup();
+if (typeof document !== "undefined") {
+  void loadPopup();
+}

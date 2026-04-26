@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createScanCoordinator } from "../../src/extension/serviceWorker";
+import { createScanCoordinator, openFindingsPanelForSender } from "../../src/extension/serviceWorker";
 import { createMemorySessionStore, type SessionStore } from "../../src/extension/sessionStore";
 import type { ExtensionSessionState } from "../../src/extension/messages";
 import type { Finding, TranscriptChunk } from "../../src/shared";
@@ -505,5 +505,54 @@ describe("createScanCoordinator", () => {
       type: "FINDINGS_UPDATED",
       payload: { videoId: "abc123", findings: [duplicateFinding] }
     });
+  });
+});
+
+describe("openFindingsPanelForSender", () => {
+  it("opens the sender tab when the message comes from a content script", async () => {
+    const queryTabs = vi.fn();
+    const openSidePanel = vi.fn().mockResolvedValue(undefined);
+
+    await openFindingsPanelForSender(
+      { tab: { id: 7 } as chrome.tabs.Tab },
+      {
+        queryTabs,
+        openSidePanel
+      }
+    );
+
+    expect(queryTabs).not.toHaveBeenCalled();
+    expect(openSidePanel).toHaveBeenCalledWith({ tabId: 7 });
+  });
+
+  it("falls back to the active tab when the message comes from the popup", async () => {
+    const queryTabs = vi.fn().mockResolvedValue([{ id: 9 }]);
+    const openSidePanel = vi.fn().mockResolvedValue(undefined);
+
+    await openFindingsPanelForSender(
+      {},
+      {
+        queryTabs,
+        openSidePanel
+      }
+    );
+
+    expect(queryTabs).toHaveBeenCalledWith({ active: true, currentWindow: true });
+    expect(openSidePanel).toHaveBeenCalledWith({ tabId: 9 });
+  });
+
+  it("logs open failures", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await openFindingsPanelForSender(
+      { tab: { id: 7 } as chrome.tabs.Tab },
+      {
+        queryTabs: vi.fn(),
+        openSidePanel: vi.fn().mockRejectedValue(new Error("open failed"))
+      }
+    );
+
+    expect(consoleError).toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 });

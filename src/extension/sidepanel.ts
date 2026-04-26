@@ -94,20 +94,35 @@ function createSourcesList(finding: Finding): HTMLElement {
     const item = document.createElement("li");
     item.style.margin = "0 0 4px";
 
-    const link = document.createElement("a");
-    link.href = source.url;
-    link.target = "_blank";
-    link.rel = "noreferrer";
-    link.textContent = source.title;
-    link.setAttribute("aria-label", `Open source: ${source.title}`);
-    link.style.color = "#0f5f8c";
+    const safeUrl = getSafeSourceUrl(source.url);
 
-    item.append(link);
+    if (safeUrl) {
+      const link = document.createElement("a");
+      link.href = safeUrl.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = source.title;
+      link.setAttribute("aria-label", `Open source: ${source.title}`);
+      link.style.color = "#0f5f8c";
+      item.append(link);
+    } else {
+      item.textContent = source.title;
+    }
+
     list.append(item);
   }
 
   section.append(heading, list);
   return section;
+}
+
+function getSafeSourceUrl(url: string): URL | null {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 function renderLoadError(root: HTMLElement): void {
@@ -136,4 +151,6 @@ async function loadFindingsPanel(): Promise<void> {
   }
 }
 
-void loadFindingsPanel();
+if (typeof document !== "undefined") {
+  void loadFindingsPanel();
+}

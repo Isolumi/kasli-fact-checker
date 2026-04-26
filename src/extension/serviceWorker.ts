@@ -34,6 +34,38 @@ interface ScanToken {
   generation: number;
 }
 
+interface OpenFindingsPanelOptions {
+  queryTabs: (queryInfo: chrome.tabs.QueryInfo) => Promise<chrome.tabs.Tab[]>;
+  openSidePanel: (options: chrome.sidePanel.OpenOptions) => Promise<void>;
+}
+
+export async function openFindingsPanelForSender(
+  sender: chrome.runtime.MessageSender,
+  options: OpenFindingsPanelOptions = {
+    queryTabs: (queryInfo) => chrome.tabs.query(queryInfo),
+    openSidePanel: (openOptions) => chrome.sidePanel.open(openOptions)
+  }
+): Promise<void> {
+  try {
+    const tabId = sender.tab?.id ?? (await getActiveTabId(options.queryTabs));
+
+    if (typeof tabId !== "number") {
+      return;
+    }
+
+    await options.openSidePanel({ tabId });
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+async function getActiveTabId(
+  queryTabs: OpenFindingsPanelOptions["queryTabs"]
+): Promise<number | undefined> {
+  const tabs = await queryTabs({ active: true, currentWindow: true });
+  return tabs[0]?.id;
+}
+
 export function createScanCoordinator(options: ScanCoordinatorOptions) {
   let scanQueue: Promise<void> = Promise.resolve();
   let writeQueue: Promise<void> = Promise.resolve();
@@ -463,8 +495,8 @@ export function registerServiceWorker() {
       return;
     }
 
-    if (message.type === "OPEN_FINDINGS_PANEL" && typeof tabId === "number") {
-      void chrome.sidePanel.open({ tabId }).catch(console.error);
+    if (message.type === "OPEN_FINDINGS_PANEL") {
+      void openFindingsPanelForSender(sender);
     }
   });
 }

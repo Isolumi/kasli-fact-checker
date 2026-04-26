@@ -39,4 +39,33 @@ describe("showFindingToast", () => {
     toast?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(sendMessage).toHaveBeenCalledWith({ type: "OPEN_FINDINGS_PANEL" });
   });
+
+  it("replaces duplicate toasts and dismisses without opening the panel", () => {
+    const sendMessage = vi.fn();
+
+    showFindingToast(finding, { sendMessage });
+    showFindingToast(finding, { sendMessage });
+
+    expect(document.querySelectorAll("[data-kasli-toast]")).toHaveLength(1);
+
+    const closeButton = document.querySelector("[data-kasli-toast-close]");
+    closeButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    expect(document.querySelector("[data-kasli-toast]")).toBeNull();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("logs rejected panel-open messages without an unhandled rejection", async () => {
+    const sendMessage = vi.fn().mockRejectedValue(new Error("send failed"));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    showFindingToast(finding, { sendMessage });
+
+    document
+      .querySelector("[data-kasli-toast]")
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    await vi.waitFor(() => expect(consoleError).toHaveBeenCalled());
+    consoleError.mockRestore();
+  });
 });
