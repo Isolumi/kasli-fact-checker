@@ -20,6 +20,16 @@ Use these fixture categories:
 - Video with English captions and no expected findings.
 - Video without captions.
 
+For reliable mock-mode testing, testers may need a controlled or private captioned YouTube video containing `old endpoint` or `outdated demo claim`.
+
+## Quota Test Setup
+
+1. Start the backend with `DEMO_DAILY_SCAN_LIMIT=1`.
+2. Open a captioned YouTube watch page with the extension loaded and signed in.
+3. Let one transcript chunk scan successfully.
+4. Continue playback until a second chunk or request reaches the backend.
+5. Confirm the popup shows "Demo limit reached".
+
 ## Expected Behaviors
 
 - Opening a YouTube watch page starts scanning automatically.
