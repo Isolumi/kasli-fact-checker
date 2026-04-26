@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { zodTextFormat } from "openai/helpers/zod";
 import { z } from "zod";
 import {
+  EvidenceSourceDateStringSchema,
   FindingSchema,
   OutdatednessTypeSchema,
   type AnalyzeChunkRequest,
@@ -30,8 +31,8 @@ const ModelTextFormatSchema = z.object({
                 title: z.string().min(1),
                 url: z.string().url(),
                 publisher: z.string().min(1),
-                publishedAt: z.string().nullable(),
-                retrievedAt: z.string().nullable()
+                publishedAt: EvidenceSourceDateStringSchema.nullable(),
+                retrievedAt: EvidenceSourceDateStringSchema.nullable()
               })
               .refine((value) => Boolean(value.publishedAt || value.retrievedAt), {
                 message: "source must include publishedAt or retrievedAt"

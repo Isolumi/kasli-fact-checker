@@ -1,5 +1,49 @@
 import { z } from "zod";
 
+const IsoDateStringPattern = /^\d{4}-\d{2}-\d{2}$/;
+const IsoDateTimeStringPattern = /^\d{4}-\d{2}-\d{2}T.+$/;
+
+function isValidIsoDate(value: string): boolean {
+  if (!IsoDateStringPattern.test(value)) {
+    return false;
+  }
+
+  const parts = value.split("-");
+  const yearText = parts[0];
+  const monthText = parts[1];
+  const dayText = parts[2];
+  if (!yearText || !monthText || !dayText) {
+    return false;
+  }
+
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+function isEvidenceSourceDateString(value: string): boolean {
+  if (isValidIsoDate(value)) {
+    return true;
+  }
+
+  if (!IsoDateTimeStringPattern.test(value)) {
+    return false;
+  }
+
+  return isValidIsoDate(value.slice(0, 10)) && !Number.isNaN(Date.parse(value));
+}
+
+export const EvidenceSourceDateStringSchema = z.string().refine(isEvidenceSourceDateString, {
+  message: "source date must be an ISO date or parseable ISO datetime"
+});
+
 export const TranscriptSegmentSchema = z
   .object({
     text: z.string().min(1),
@@ -32,8 +76,8 @@ export const EvidenceSourceSchema = z
     title: z.string().min(1),
     url: z.string().url(),
     publisher: z.string().min(1),
-    publishedAt: z.string().optional(),
-    retrievedAt: z.string().optional()
+    publishedAt: EvidenceSourceDateStringSchema.optional(),
+    retrievedAt: EvidenceSourceDateStringSchema.optional()
   })
   .refine((value) => Boolean(value.publishedAt || value.retrievedAt), {
     message: "source must include publishedAt or retrievedAt"

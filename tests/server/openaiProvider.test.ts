@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { OpenAIEvidenceProvider } from "../../src/server/providers/openaiProvider";
-import type { AnalyzeChunkRequest } from "../../src/shared";
+import { AnalyzeChunkResponseSchema, type AnalyzeChunkRequest } from "../../src/shared";
 
 const requestBody: AnalyzeChunkRequest = {
   videoId: "abc123",
@@ -14,16 +14,16 @@ const requestBody: AnalyzeChunkRequest = {
   }
 };
 
-describe("OpenAIEvidenceProvider", () => {
-  it("passes transcript context to the Responses API and returns parsed findings", async () => {
-    const expectedFinding = {
-      videoId: "abc123",
-      timestampStart: 0,
-      timestampEnd: 30,
-      originalClaim: "This software only supports the old endpoint.",
-      updatedAnswer: "The software now supports the Responses endpoint.",
-      supersessionExplanation: "Current docs supersede the old endpoint claim.",
-      sources: [
+function createProviderFinding(options?: { sources?: Array<Record<string, unknown>> }) {
+  return {
+    videoId: "abc123",
+    timestampStart: 0,
+    timestampEnd: 30,
+    originalClaim: "This software only supports the old endpoint.",
+    updatedAnswer: "The software now supports the Responses endpoint.",
+    supersessionExplanation: "Current docs supersede the old endpoint claim.",
+    sources:
+      options?.sources ?? [
         {
           title: "Current docs",
           url: "https://example.com/current",
@@ -37,9 +37,14 @@ describe("OpenAIEvidenceProvider", () => {
           retrievedAt: "2026-04-25"
         }
       ],
-      confidence: "high",
-      outdatednessType: "version_sensitive"
-    };
+    confidence: "high",
+    outdatednessType: "version_sensitive"
+  };
+}
+
+describe("OpenAIEvidenceProvider", () => {
+  it("passes transcript context to the Responses API and returns parsed findings", async () => {
+    const expectedFinding = createProviderFinding();
     const parse = vi.fn().mockResolvedValue({
       output_parsed: {
         findings: [expectedFinding]
@@ -82,7 +87,79 @@ describe("OpenAIEvidenceProvider", () => {
     );
   });
 
-  it("filters non-high-confidence findings", async () => {
+  it("rejects malformed source dates from provider output", async () => {
+    const parse = vi.fn().mockResolvedValue({
+      output_parsed: {
+        findings: [
+          createProviderFinding({
+            sources: [
+              {
+                title: "Bad date source",
+                url: "https://example.com/bad-date",
+                publisher: "Example",
+                publishedAt: "not-a-date"
+              },
+              {
+                title: "Migration docs",
+                url: "https://example.com/migrate",
+                publisher: "Example",
+                retrievedAt: "2026-04-25"
+              }
+            ]
+          })
+        ]
+      }
+    });
+
+    const provider = new OpenAIEvidenceProvider({
+      client: { responses: { parse } },
+      model: "gpt-5"
+    });
+
+    await expect(provider.analyzeChunk(requestBody)).rejects.toThrow();
+  });
+
+  it("normalizes nullable source date fields before shared validation", async () => {
+    const parse = vi.fn().mockResolvedValue({
+      output_parsed: {
+        findings: [
+          createProviderFinding({
+            sources: [
+              {
+                title: "Current docs",
+                url: "https://example.com/current",
+                publisher: "Example",
+                publishedAt: "2026-02-01",
+                retrievedAt: null
+              },
+              {
+                title: "Migration docs",
+                url: "https://example.com/migrate",
+                publisher: "Example",
+                publishedAt: null,
+                retrievedAt: "2026-04-25"
+              }
+            ]
+          })
+        ]
+      }
+    });
+
+    const provider = new OpenAIEvidenceProvider({
+      client: { responses: { parse } },
+      model: "gpt-5"
+    });
+
+    const findings = await provider.analyzeChunk(requestBody);
+
+    expect(() => AnalyzeChunkResponseSchema.parse({ findings })).not.toThrow();
+    expect(findings[0]?.sources[0]).toMatchObject({ publishedAt: "2026-02-01" });
+    expect(findings[0]?.sources[0]).not.toHaveProperty("retrievedAt");
+    expect(findings[0]?.sources[1]).toMatchObject({ retrievedAt: "2026-04-25" });
+    expect(findings[0]?.sources[1]).not.toHaveProperty("publishedAt");
+  });
+
+  it("rejects non-high-confidence findings", async () => {
     const parse = vi.fn().mockResolvedValue({
       output_parsed: {
         findings: [
