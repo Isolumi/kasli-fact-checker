@@ -69,7 +69,7 @@ export function createApp(options: CreateAppOptions) {
 
   app.use(
     cors({
-      origin: options.extensionOrigin ?? true,
+      origin: options.extensionOrigin ?? false,
       methods: ["GET", "POST"],
       allowedHeaders: ["Content-Type", "Authorization"]
     })

@@ -2,6 +2,9 @@ import { chunkTranscript, type TranscriptChunk } from "../shared";
 import {
   isCurrentScan,
   isPlayerResponseForVideo,
+  isTranscriptChunksAckOk,
+  nextScanFailureRecord,
+  type ScanFailureRecord,
   type ScanIdentity
 } from "./contentScriptHelpers";
 import type { VideoMetadata, WorkerToContentMessage } from "./messages";
@@ -17,12 +20,15 @@ let activeVideoId: string | null = null;
 let activeMetadata: VideoMetadata | null = null;
 let activeChunks: TranscriptChunk[] = [];
 let sentChunkIds = new Set<string>();
+let pendingChunkIds = new Set<string>();
 let pendingScanVideoId: string | null = null;
 let scanGeneration = 0;
 let announcedVideoId: string | null = null;
+let scanFailureRecord: ScanFailureRecord | null = null;
 
 const LOOKAHEAD_MS = 30_000;
 const PLAYER_RESPONSE_TIMEOUT_MS = 5_000;
+const MAX_SCAN_DISCOVERY_FAILURES = 3;
 
 async function requestPlayerResponse(): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -101,6 +107,9 @@ async function scanCurrentVideo() {
     const playerResponse = await requestPlayerResponse();
 
     if (!isStillCurrentScan(scan) || !isPlayerResponseForVideo(playerResponse, metadata.videoId)) {
+      if (isStillCurrentScan(scan)) {
+        handleScanDiscoveryFailure(scan, metadata);
+      }
       return;
     }
 
@@ -119,7 +128,16 @@ async function scanCurrentVideo() {
       return;
     }
 
-    const segments = await fetchTranscriptSegments(track);
+    let segments;
+    try {
+      segments = await fetchTranscriptSegments(track);
+    } catch (error) {
+      if (isStillCurrentScan(scan)) {
+        console.error("Kasli transcript fetch failed", error);
+        handleScanDiscoveryFailure(scan, metadata);
+      }
+      return;
+    }
 
     if (!isStillCurrentScan(scan)) {
       return;
@@ -127,6 +145,11 @@ async function scanCurrentVideo() {
 
     setActiveTranscript(metadata, chunkTranscript(segments));
     emitChunksForPlayback();
+  } catch (error) {
+    if (isStillCurrentScan(scan)) {
+      console.error("Kasli player response discovery failed", error);
+      handleScanDiscoveryFailure(scan, metadata);
+    }
   } finally {
     if (isStillCurrentScan(scan)) {
       pendingScanVideoId = null;
@@ -147,21 +170,35 @@ function emitChunksForPlayback() {
   const video = document.querySelector("video");
   const currentMs = Math.round((video?.currentTime ?? 0) * 1000);
   const readyChunks = activeChunks.filter(
-    (chunk) => chunk.startMs <= currentMs + LOOKAHEAD_MS && !sentChunkIds.has(chunk.chunkId)
+    (chunk) =>
+      chunk.startMs <= currentMs + LOOKAHEAD_MS &&
+      !sentChunkIds.has(chunk.chunkId) &&
+      !pendingChunkIds.has(chunk.chunkId)
   );
 
   if (readyChunks.length === 0) {
     return;
   }
 
+  const videoId = activeMetadata.videoId;
+  const chunkIds = readyChunks.map((chunk) => chunk.chunkId);
+
   for (const chunk of readyChunks) {
-    sentChunkIds.add(chunk.chunkId);
+    pendingChunkIds.add(chunk.chunkId);
   }
 
-  chrome.runtime.sendMessage({
-    type: "TRANSCRIPT_CHUNKS",
-    payload: { ...activeMetadata, chunks: readyChunks }
-  });
+  void chrome.runtime
+    .sendMessage({
+      type: "TRANSCRIPT_CHUNKS",
+      payload: { ...activeMetadata, chunks: readyChunks }
+    })
+    .then((response) => {
+      completeChunkSend(videoId, chunkIds, isTranscriptChunksAckOk(response));
+    })
+    .catch((error) => {
+      console.error("Kasli transcript chunk send failed", error);
+      completeChunkSend(videoId, chunkIds, false);
+    });
 }
 
 function startScan(videoId: string): ScanIdentity {
@@ -192,6 +229,50 @@ function setActiveTranscript(metadata: VideoMetadata, chunks: TranscriptChunk[])
   activeMetadata = metadata;
   activeChunks = chunks;
   sentChunkIds = new Set();
+  pendingChunkIds = new Set();
+  scanFailureRecord = null;
+}
+
+function handleScanDiscoveryFailure(scan: ScanIdentity, metadata: VideoMetadata) {
+  if (!isStillCurrentScan(scan)) {
+    return;
+  }
+
+  scanFailureRecord = nextScanFailureRecord(scanFailureRecord, metadata.videoId);
+
+  if (scanFailureRecord.failures < MAX_SCAN_DISCOVERY_FAILURES) {
+    return;
+  }
+
+  markScanUnavailable(metadata);
+}
+
+function markScanUnavailable(metadata: VideoMetadata) {
+  activeVideoId = metadata.videoId;
+  activeMetadata = metadata;
+  activeChunks = [];
+  sentChunkIds = new Set();
+  pendingChunkIds = new Set();
+  scanFailureRecord = null;
+
+  chrome.runtime.sendMessage({
+    type: "SCAN_UNAVAILABLE",
+    payload: { videoId: metadata.videoId }
+  });
+}
+
+function completeChunkSend(videoId: string, chunkIds: string[], accepted: boolean) {
+  if (activeMetadata?.videoId !== videoId) {
+    return;
+  }
+
+  for (const chunkId of chunkIds) {
+    pendingChunkIds.delete(chunkId);
+
+    if (accepted) {
+      sentChunkIds.add(chunkId);
+    }
+  }
 }
 
 chrome.runtime.onMessage.addListener((message: WorkerToContentMessage) => {

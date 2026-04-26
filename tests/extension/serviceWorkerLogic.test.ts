@@ -278,6 +278,47 @@ describe("createScanCoordinator", () => {
     });
   });
 
+  it("sets scan_unavailable for the active video", async () => {
+    const store = createMemorySessionStore();
+    const coordinator = createScanCoordinator({
+      apiBaseUrl: "http://localhost:8787",
+      getAccessToken: async () => "token",
+      analyzeChunk: async () => ({ findings: [] }),
+      store,
+      sendToTab: vi.fn()
+    });
+
+    await coordinator.handleVideoChanged({ videoId: "video-a" });
+    await coordinator.handleScanUnavailable({ videoId: "video-a" });
+
+    expect(await store.getState()).toEqual({
+      status: "scan_unavailable",
+      activeVideoId: "video-a",
+      findings: []
+    });
+  });
+
+  it("ignores stale scan_unavailable messages after a newer video becomes active", async () => {
+    const store = createMemorySessionStore();
+    const coordinator = createScanCoordinator({
+      apiBaseUrl: "http://localhost:8787",
+      getAccessToken: async () => "token",
+      analyzeChunk: async () => ({ findings: [] }),
+      store,
+      sendToTab: vi.fn()
+    });
+
+    await coordinator.handleVideoChanged({ videoId: "video-a" });
+    await coordinator.handleVideoChanged({ videoId: "video-b" });
+    await coordinator.handleScanUnavailable({ videoId: "video-a" });
+
+    expect(await store.getState()).toEqual({
+      status: "scanning",
+      activeVideoId: "video-b",
+      findings: []
+    });
+  });
+
   it("preserves findings from concurrent same-video batches", async () => {
     const store = createMemorySessionStore();
     const sendToTab = vi.fn();

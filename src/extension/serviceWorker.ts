@@ -382,6 +382,21 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
       });
     },
 
+    async handleScanUnavailable(payload: { videoId: string }) {
+      const token = createScanToken(payload.videoId);
+      const current = token ? await getCurrentStateForVideo(payload.videoId, token) : null;
+
+      if (!token || !current) {
+        return;
+      }
+
+      await setStateIfScanCurrent(token, {
+        status: "scan_unavailable",
+        activeVideoId: payload.videoId,
+        findings: current.activeVideoId === payload.videoId ? current.findings : []
+      });
+    },
+
     async handleSignIn() {
       return enqueueScan(async () => {
         const tokenValue = await getAccessToken(true);
@@ -467,7 +482,7 @@ export function registerServiceWorker() {
 
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
 
-  chrome.runtime.onMessage.addListener((message: ContentToWorkerMessage, sender) => {
+  chrome.runtime.onMessage.addListener((message: ContentToWorkerMessage, sender, sendResponse) => {
     const tabId = sender.tab?.id;
 
     if (message.type === "VIDEO_CHANGED") {
@@ -476,12 +491,28 @@ export function registerServiceWorker() {
     }
 
     if (message.type === "TRANSCRIPT_CHUNKS" && typeof tabId === "number") {
-      void coordinator.handleTranscriptChunks(tabId, message.payload);
+      void coordinator
+        .handleTranscriptChunks(tabId, message.payload)
+        .then(() => sendResponse({ ok: true }))
+        .catch((error) => {
+          console.error(error);
+          sendResponse({ ok: false });
+        });
+      return true;
+    }
+
+    if (message.type === "TRANSCRIPT_CHUNKS") {
+      sendResponse({ ok: false });
       return;
     }
 
     if (message.type === "NO_TRANSCRIPT") {
       void coordinator.handleNoTranscript(message.payload);
+      return;
+    }
+
+    if (message.type === "SCAN_UNAVAILABLE") {
+      void coordinator.handleScanUnavailable(message.payload);
       return;
     }
 

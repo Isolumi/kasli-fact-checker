@@ -57,6 +57,7 @@ function createRouteApp(options?: {
   authVerifier?: () => Promise<{ id: string; email?: string }>;
   quotaStore?: MemoryQuotaStore;
   evidenceProvider?: EvidenceProvider;
+  extensionOrigin?: string;
 }) {
   const highConfidenceProvider = createHighConfidenceProvider();
 
@@ -65,7 +66,8 @@ function createRouteApp(options?: {
       authVerifier:
         options?.authVerifier ?? (async () => ({ id: "user-1", email: "u@example.com" })),
       quotaStore: options?.quotaStore ?? new MemoryQuotaStore(10),
-      evidenceProvider: options?.evidenceProvider ?? highConfidenceProvider.provider
+      evidenceProvider: options?.evidenceProvider ?? highConfidenceProvider.provider,
+      ...(options?.extensionOrigin ? { extensionOrigin: options.extensionOrigin } : {})
     }),
     analyzeChunk: highConfidenceProvider.analyzeChunk
   };
@@ -104,6 +106,19 @@ describe("POST /api/analyze-chunk", () => {
     expect(response.status).toBe(200);
     expect(response.body.findings).toHaveLength(1);
     expect(response.body.findings[0].confidence).toBe("high");
+  });
+
+  it("does not reflect arbitrary CORS origins when extensionOrigin is unconfigured", async () => {
+    const { app } = createRouteApp();
+
+    const response = await request(app)
+      .post("/api/analyze-chunk")
+      .set("Origin", "https://extension.example")
+      .set("Authorization", "Bearer good-token")
+      .send(validBody);
+
+    expect(response.status).toBe(200);
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
   });
 
   it("rejects invalid bearer tokens", async () => {
@@ -173,7 +188,9 @@ describe("POST /api/analyze-chunk", () => {
   });
 
   it("returns generic JSON and CORS headers for unsupported JSON charsets", async () => {
-    const { app, analyzeChunk } = createRouteApp();
+    const { app, analyzeChunk } = createRouteApp({
+      extensionOrigin: "https://extension.example"
+    });
 
     const response = await request(app)
       .post("/api/analyze-chunk")
@@ -192,7 +209,9 @@ describe("POST /api/analyze-chunk", () => {
   });
 
   it("returns generic JSON and CORS headers for invalid gzip request bodies", async () => {
-    const { app, analyzeChunk } = createRouteApp();
+    const { app, analyzeChunk } = createRouteApp({
+      extensionOrigin: "https://extension.example"
+    });
 
     const response = await request(app)
       .post("/api/analyze-chunk")
