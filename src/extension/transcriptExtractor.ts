@@ -6,14 +6,6 @@ export interface CaptionTrack {
   name?: string;
 }
 
-interface PlayerResponseLike {
-  captions?: {
-    playerCaptionsTracklistRenderer?: {
-      captionTracks?: CaptionTrack[];
-    };
-  };
-}
-
 export function chooseCaptionTrack(tracks: CaptionTrack[]): CaptionTrack | null {
   return (
     tracks.find((track) => track.languageCode?.toLowerCase().startsWith("en")) ??
@@ -23,8 +15,23 @@ export function chooseCaptionTrack(tracks: CaptionTrack[]): CaptionTrack | null 
 }
 
 export function extractCaptionTracks(playerResponse: unknown): CaptionTrack[] {
-  const typed = playerResponse as PlayerResponseLike | null;
-  return typed?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
+  if (!isRecord(playerResponse)) {
+    return [];
+  }
+
+  const captions = playerResponse.captions;
+  if (!isRecord(captions)) {
+    return [];
+  }
+
+  const tracklistRenderer = captions.playerCaptionsTracklistRenderer;
+  if (!isRecord(tracklistRenderer) || !Array.isArray(tracklistRenderer.captionTracks)) {
+    return [];
+  }
+
+  return tracklistRenderer.captionTracks
+    .map((track) => toCaptionTrack(track))
+    .filter((track): track is CaptionTrack => track !== null);
 }
 
 export async function fetchTranscriptSegments(
@@ -44,18 +51,34 @@ export function parseTimedTextXml(xml: string): TranscriptSegment[] {
   const document = new DOMParser().parseFromString(xml, "text/xml");
 
   return Array.from(document.querySelectorAll("text"))
-    .map((node) => {
-      const startSeconds = Number(node.getAttribute("start") ?? 0);
-      const durationSeconds = Number(node.getAttribute("dur") ?? 0);
+    .flatMap((node) => {
+      const startSeconds = parseRequiredFiniteSeconds(node.getAttribute("start"));
+      const durationSeconds = parseRequiredFiniteSeconds(node.getAttribute("dur"));
       const text = node.textContent?.replace(/\s+/g, " ").trim() ?? "";
+
+      if (
+        startSeconds === null ||
+        durationSeconds === null ||
+        startSeconds < 0 ||
+        durationSeconds <= 0 ||
+        text.length === 0
+      ) {
+        return [];
+      }
+
+      const startMs = Math.round(startSeconds * 1000);
+      const endMs = Math.round((startSeconds + durationSeconds) * 1000);
+
+      if (endMs <= startMs) {
+        return [];
+      }
 
       return {
         text,
-        startMs: Math.round(startSeconds * 1000),
-        endMs: Math.round((startSeconds + durationSeconds) * 1000)
+        startMs,
+        endMs
       };
-    })
-    .filter((segment) => segment.text.length > 0 && segment.endMs > segment.startMs);
+    });
 }
 
 export function resolveVideoMetadata(doc: Document, href: string) {
@@ -73,4 +96,44 @@ export function resolveVideoMetadata(doc: Document, href: string) {
     ...(title ? { videoTitle: title } : {}),
     ...(channelName ? { channelName } : {})
   };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function toCaptionTrack(value: unknown): CaptionTrack | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+
+  const { baseUrl, languageCode, name } = value;
+
+  if (typeof baseUrl !== "string") {
+    return null;
+  }
+
+  if (languageCode !== undefined && typeof languageCode !== "string") {
+    return null;
+  }
+
+  if (name !== undefined && typeof name !== "string") {
+    return null;
+  }
+
+  return {
+    baseUrl,
+    ...(languageCode !== undefined ? { languageCode } : {}),
+    ...(name !== undefined ? { name } : {})
+  };
+}
+
+function parseRequiredFiniteSeconds(value: string | null): number | null {
+  if (value === null || value.trim().length === 0) {
+    return null;
+  }
+
+  const seconds = Number(value);
+
+  return Number.isFinite(seconds) ? seconds : null;
 }

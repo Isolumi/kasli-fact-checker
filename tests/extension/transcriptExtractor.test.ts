@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   chooseCaptionTrack,
+  extractCaptionTracks,
   parseTimedTextXml,
   resolveVideoMetadata
 } from "../../src/extension/transcriptExtractor";
@@ -19,12 +20,66 @@ describe("transcriptExtractor", () => {
     expect(track?.baseUrl).toBe("https://example.com/en");
   });
 
+  it("returns no caption tracks for malformed player responses", () => {
+    expect(extractCaptionTracks(null)).toEqual([]);
+    expect(extractCaptionTracks({})).toEqual([]);
+    expect(
+      extractCaptionTracks({
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            captionTracks: "not-an-array"
+          }
+        }
+      })
+    ).toEqual([]);
+  });
+
+  it("filters invalid caption track entries", () => {
+    expect(
+      extractCaptionTracks({
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            captionTracks: [
+              null,
+              { baseUrl: 123, languageCode: "en", name: "Bad URL" },
+              { baseUrl: "https://example.com/no-name", name: 42 },
+              { baseUrl: "https://example.com/en", languageCode: "en", name: "English" },
+              { baseUrl: "https://example.com/es", languageCode: "es" }
+            ]
+          }
+        }
+      })
+    ).toEqual([
+      { baseUrl: "https://example.com/en", languageCode: "en", name: "English" },
+      { baseUrl: "https://example.com/es", languageCode: "es" }
+    ]);
+  });
+
   it("parses YouTube timedtext XML into transcript segments", () => {
     const xml = `<transcript><text start="0" dur="2">Hello &amp; welcome</text><text start="2" dur="3">Current docs changed.</text></transcript>`;
 
     expect(parseTimedTextXml(xml)).toEqual([
       { text: "Hello & welcome", startMs: 0, endMs: 2000 },
       { text: "Current docs changed.", startMs: 2000, endMs: 5000 }
+    ]);
+  });
+
+  it("filters timedtext segments with invalid timing or blank text", () => {
+    const xml = `<transcript>
+      <text dur="2">Missing start</text>
+      <text start="-1" dur="2">Negative start</text>
+      <text start="NaN" dur="2">NaN start</text>
+      <text start="Infinity" dur="2">Infinite start</text>
+      <text start="1">Missing duration</text>
+      <text start="1" dur="-1">Negative duration</text>
+      <text start="1" dur="0">Zero duration</text>
+      <text start="1" dur="Infinity">Infinite duration</text>
+      <text start="1" dur="2">   </text>
+      <text start="3" dur="1.5">Valid segment</text>
+    </transcript>`;
+
+    expect(parseTimedTextXml(xml)).toEqual([
+      { text: "Valid segment", startMs: 3000, endMs: 4500 }
     ]);
   });
 
