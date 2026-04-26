@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Kasli Outdatedness Checker",
+  "description": "Flags high-confidence outdated claims while watching YouTube.",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "permissions": ["identity", "storage", "sidePanel", "tabs"],
+  "host_permissions": ["https://www.youtube.com/*", "https://www.googleapis.com/*", "http://localhost:8787/*"],
+  "oauth2": {
+    "client_id": "replace-with-google-oauth-client-id.apps.googleusercontent.com",
+    "scopes": ["openid", "email", "profile"]
+  },
+  "background": {
+    "service_worker": "serviceWorker.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/watch*"],
+      "js": ["contentScript.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["pageBridge.js"],
+      "matches": ["https://www.youtube.com/*"]
+    }
+  ],
+  "action": {
+    "default_title": "Kasli",
+    "default_popup": "popup.html"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  }
+}
