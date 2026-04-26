@@ -1,5 +1,9 @@
 # Manual Test Plan
 
+## Prerequisites
+
+Complete the README OAuth and Extension ID checklist before mock or quota testing. Set `.env` to `EXTENSION_ORIGIN=chrome-extension://<actual-extension-id>`, restart the backend after env changes, and sign in before expecting backend analysis, mock findings, or quota behavior.
+
 ## Backend
 
 1. Run `npm run dev:server`.
@@ -24,7 +28,7 @@ For reliable mock-mode testing, testers may need a controlled or private caption
 
 ## Quota Test Setup
 
-1. Start the backend with `DEMO_DAILY_SCAN_LIMIT=1`.
+1. Start the backend with `DEMO_DAILY_SCAN_LIMIT=1 npm run dev:server`.
 2. Open a captioned YouTube watch page with the extension loaded and signed in.
 3. Let one transcript chunk scan successfully.
 4. Continue playback until a second chunk or request reaches the backend.
