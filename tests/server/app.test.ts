@@ -191,6 +191,28 @@ describe("POST /api/analyze-chunk", () => {
     expect(analyzeChunk).not.toHaveBeenCalled();
   });
 
+  it("returns generic JSON and CORS headers for invalid gzip request bodies", async () => {
+    const { app, analyzeChunk } = createRouteApp();
+
+    const response = await request(app)
+      .post("/api/analyze-chunk")
+      .set("Origin", "https://extension.example")
+      .set("Authorization", "Bearer good-token")
+      .set("Content-Type", "application/json")
+      .set("Content-Encoding", "gzip")
+      .send(Buffer.from("not gzipped"));
+
+    expect(response.status).toBe(400);
+    expect(response.type).toBe("application/json");
+    expect(response.headers["access-control-allow-origin"]).toBe("https://extension.example");
+    expect(response.body).toEqual({ error: "invalid_request" });
+    expect(response.text).not.toContain("Error");
+    expect(response.text).not.toContain("zlib");
+    expect(response.text).not.toContain("<!DOCTYPE");
+    expect(response.text).not.toContain("src/server");
+    expect(analyzeChunk).not.toHaveBeenCalled();
+  });
+
   it("enforces per-user quota", async () => {
     const highConfidenceProvider = createHighConfidenceProvider();
     const app = createApp({

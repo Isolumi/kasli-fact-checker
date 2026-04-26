@@ -17,7 +17,7 @@ export interface CreateAppOptions {
 interface BodyParserHttpError {
   status?: number;
   statusCode?: number;
-  type: string;
+  type?: string;
 }
 
 function getHttpErrorStatus(error: { status?: number; statusCode?: number }): number | null {
@@ -29,29 +29,34 @@ function getHttpErrorStatus(error: { status?: number; statusCode?: number }): nu
   return Number.isInteger(status) && status >= 400 && status < 500 ? status : null;
 }
 
-function isBodyParserHttpError(error: unknown): error is BodyParserHttpError {
+function isHttpError(error: unknown): error is BodyParserHttpError {
   if (typeof error !== "object" || error === null) {
     return false;
   }
 
   const candidate = error as BodyParserHttpError;
-  return typeof candidate.type === "string" && getHttpErrorStatus(candidate) !== null;
+  return getHttpErrorStatus(candidate) !== null;
 }
 
 const bodyParserErrorHandler: ErrorRequestHandler = (error, _request, response, next) => {
-  if (!isBodyParserHttpError(error)) {
+  if (
+    !isHttpError(error) ||
+    response.locals.bodyParserStarted !== true ||
+    response.locals.bodyParserComplete === true
+  ) {
     next(error);
     return;
   }
 
   const status = getHttpErrorStatus(error);
+  const type = typeof error.type === "string" ? error.type : "";
 
-  if (error.type === "entity.too.large" || status === 413) {
+  if (type === "entity.too.large" || status === 413) {
     response.status(413).json({ error: "payload_too_large" });
     return;
   }
 
-  if (error.type.endsWith(".unsupported") || status === 415) {
+  if (type.endsWith(".unsupported") || status === 415) {
     response.status(415).json({ error: "unsupported_media_type" });
     return;
   }
@@ -69,7 +74,16 @@ export function createApp(options: CreateAppOptions) {
       allowedHeaders: ["Content-Type", "Authorization"]
     })
   );
+  app.use((_request, response, next) => {
+    response.locals.bodyParserStarted = true;
+    response.locals.bodyParserComplete = false;
+    next();
+  });
   app.use(express.json({ limit: "32kb" }));
+  app.use((_request, response, next) => {
+    response.locals.bodyParserComplete = true;
+    next();
+  });
 
   app.get("/health", (_request, response) => {
     response.json({ ok: true });
