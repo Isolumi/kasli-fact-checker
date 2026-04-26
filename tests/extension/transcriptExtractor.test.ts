@@ -135,8 +135,8 @@ describe("transcriptExtractor", () => {
 
     expect(resolveVideoMetadata(document, window.location.href)).toEqual({
       videoId: "abc123",
-      videoTitle: "Demo title",
-      channelName: "Demo channel"
+      title: "Demo title",
+      channel: "Demo channel"
     });
   });
 });

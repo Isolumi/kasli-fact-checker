@@ -2,8 +2,8 @@ import type { Finding, ScanStatus, TranscriptChunk } from "../shared";
 
 export interface VideoMetadata {
   videoId: string;
-  videoTitle?: string;
-  channelName?: string;
+  title?: string;
+  channel?: string;
 }
 
 export type ContentToWorkerMessage =

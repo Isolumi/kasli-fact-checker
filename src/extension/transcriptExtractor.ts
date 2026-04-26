@@ -1,4 +1,5 @@
 import type { TranscriptSegment } from "../shared";
+import type { VideoMetadata } from "./messages";
 
 export interface CaptionTrack {
   baseUrl: string;
@@ -96,20 +97,20 @@ export function parseTimedTextXml(xml: string): TranscriptSegment[] {
     });
 }
 
-export function resolveVideoMetadata(doc: Document, href: string) {
+export function resolveVideoMetadata(doc: Document, href: string): VideoMetadata {
   const url = new URL(href);
   const videoId = url.searchParams.get("v") ?? "";
   const title =
     doc.querySelector("h1 yt-formatted-string")?.textContent?.trim() ??
     doc.title.replace(" - YouTube", "").trim();
-  const channelName =
+  const channel =
     doc.querySelector("ytd-channel-name a")?.textContent?.trim() ??
     doc.querySelector("#owner #channel-name a")?.textContent?.trim();
 
   return {
     videoId,
-    ...(title ? { videoTitle: title } : {}),
-    ...(channelName ? { channelName } : {})
+    ...(title ? { title } : {}),
+    ...(channel ? { channel } : {})
   };
 }
 
