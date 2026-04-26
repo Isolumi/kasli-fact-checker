@@ -39,9 +39,10 @@ describe("chunkTranscript", () => {
   });
 
   it("splits a single segment that exceeds the character limit", () => {
+    const text = "alpha beta gamma delta epsilon zeta eta theta";
     const segments: TranscriptSegment[] = [
       {
-        text: "alpha beta gamma delta epsilon zeta eta theta",
+        text,
         startMs: 0,
         endMs: 20_000
       }
@@ -51,10 +52,19 @@ describe("chunkTranscript", () => {
 
     expect(chunks.length).toBeGreaterThan(1);
     expect(chunks.every((chunk) => chunk.text.length <= 18)).toBe(true);
-    expect(chunks.map((chunk) => chunk.text).join(" ")).toBe(
-      "alpha beta gamma delta epsilon zeta eta theta"
-    );
+    expect(chunks.map((chunk) => chunk.text).join(" ")).toBe(text);
     expect(chunks.every((chunk) => chunk.endMs > chunk.startMs)).toBe(true);
+  });
+
+  it("hard-splits a single long word to keep chunk text within maxChars", () => {
+    const text = "x".repeat(45);
+    const segments: TranscriptSegment[] = [{ text, startMs: 0, endMs: 45_000 }];
+
+    const chunks = chunkTranscript(segments, { targetChunkMs: 60_000, maxChars: 10 });
+
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.every((chunk) => chunk.text.length <= 10)).toBe(true);
+    expect(chunks.map((chunk) => chunk.text).join("")).toBe(text);
   });
 
   it("splits a single segment that exceeds the target duration", () => {
@@ -74,5 +84,20 @@ describe("chunkTranscript", () => {
     expect(chunks.map((chunk) => chunk.text).join(" ")).toBe(
       "alpha beta gamma delta epsilon zeta"
     );
+  });
+
+  it("keeps a short indivisible long-duration segment as one non-duplicated chunk", () => {
+    const segments: TranscriptSegment[] = [{ text: "a", startMs: 0, endMs: 125_000 }];
+
+    const chunks = chunkTranscript(segments, { targetChunkMs: 60_000, maxChars: 500 });
+
+    expect(chunks).toEqual([
+      {
+        chunkId: "0-125000",
+        text: "a",
+        startMs: 0,
+        endMs: 125_000
+      }
+    ]);
   });
 });

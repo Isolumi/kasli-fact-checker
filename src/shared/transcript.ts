@@ -60,16 +60,17 @@ function splitOversizedSegment(
   maxChars: number
 ): TranscriptSegment[] {
   const durationMs = segment.endMs - segment.startMs;
-  const pieceCount = Math.max(
+  const targetPieceCount = Math.max(
     Math.ceil(segment.text.length / maxChars),
     Math.ceil(durationMs / targetChunkMs)
   );
 
-  if (pieceCount <= 1) {
+  if (targetPieceCount <= 1) {
     return [segment];
   }
 
-  const textPieces = splitTextIntoPieces(segment.text, pieceCount, maxChars);
+  // maxChars is hard; duration only asks for more pieces when text can split without duplication.
+  const textPieces = splitTextWithoutDuplicating(segment.text, targetPieceCount, maxChars);
   const pieceTotal = textPieces.length;
 
   return textPieces.map((text, index) => {
@@ -89,10 +90,14 @@ function splitOversizedSegment(
   });
 }
 
-function splitTextIntoPieces(text: string, pieceCount: number, maxChars: number): string[] {
-  const pieces = splitTextByMaxChars(text, maxChars);
+function splitTextWithoutDuplicating(
+  text: string,
+  targetPieceCount: number,
+  maxChars: number
+): string[] {
+  const pieces = splitTextForHardCharacterLimit(text, maxChars);
 
-  while (pieces.length < pieceCount) {
+  while (pieces.length < targetPieceCount) {
     const splitIndex = findLongestSplittablePieceIndex(pieces);
 
     if (splitIndex === undefined) {
@@ -105,7 +110,7 @@ function splitTextIntoPieces(text: string, pieceCount: number, maxChars: number)
       break;
     }
 
-    const splitPieces = splitPiece(piece);
+    const splitPieces = splitPieceOnWordBoundary(piece);
 
     if (!splitPieces) {
       break;
@@ -117,7 +122,7 @@ function splitTextIntoPieces(text: string, pieceCount: number, maxChars: number)
   return pieces;
 }
 
-function splitTextByMaxChars(text: string, maxChars: number): string[] {
+function splitTextForHardCharacterLimit(text: string, maxChars: number): string[] {
   const pieces: string[] = [];
   let active = "";
 
@@ -162,7 +167,9 @@ function findLongestSplittablePieceIndex(pieces: string[]): number | undefined {
   let longestLength = 1;
 
   pieces.forEach((piece, index) => {
-    if (piece.length > longestLength) {
+    const boundary = findNearestWordBoundary(piece, Math.ceil(piece.length / 2));
+
+    if (boundary !== undefined && piece.length > longestLength) {
       splitIndex = index;
       longestLength = piece.length;
     }
@@ -171,7 +178,7 @@ function findLongestSplittablePieceIndex(pieces: string[]): number | undefined {
   return splitIndex;
 }
 
-function splitPiece(piece: string): [string, string] | undefined {
+function splitPieceOnWordBoundary(piece: string): [string, string] | undefined {
   if (piece.length <= 1) {
     return undefined;
   }
@@ -183,7 +190,7 @@ function splitPiece(piece: string): [string, string] | undefined {
     return [piece.slice(0, boundary).trim(), piece.slice(boundary + 1).trim()];
   }
 
-  return [piece.slice(0, midpoint), piece.slice(midpoint)];
+  return undefined;
 }
 
 function findNearestWordBoundary(text: string, midpoint: number): number | undefined {
