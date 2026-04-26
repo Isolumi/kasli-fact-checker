@@ -39,6 +39,25 @@ describe("analyzeChunk", () => {
     );
   });
 
+  it("normalizes trailing slashes in the API base URL", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ findings: [] })
+    });
+
+    await analyzeChunk({
+      apiBaseUrl: "http://localhost:8787/",
+      accessToken: "token",
+      request: body,
+      fetchImpl: fetchMock
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:8787/api/analyze-chunk",
+      expect.any(Object)
+    );
+  });
+
   it("maps quota failures to quota_reached", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: false,
@@ -54,5 +73,39 @@ describe("analyzeChunk", () => {
         fetchImpl: fetchMock
       })
     ).rejects.toThrow("quota_reached");
+  });
+
+  it("falls back to status errors for null error response bodies", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      json: async () => null
+    });
+
+    await expect(
+      analyzeChunk({
+        apiBaseUrl: "http://localhost:8787",
+        accessToken: "token",
+        request: body,
+        fetchImpl: fetchMock
+      })
+    ).rejects.toThrow("analysis_request_failed_500");
+  });
+
+  it("falls back to status errors for non-string error fields", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 502,
+      json: async () => ({ error: { code: "quota_reached" } })
+    });
+
+    await expect(
+      analyzeChunk({
+        apiBaseUrl: "http://localhost:8787",
+        accessToken: "token",
+        request: body,
+        fetchImpl: fetchMock
+      })
+    ).rejects.toThrow("analysis_request_failed_502");
   });
 });

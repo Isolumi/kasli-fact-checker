@@ -7,9 +7,21 @@ export interface AnalyzeChunkOptions {
   fetchImpl?: typeof fetch;
 }
 
+function getErrorMessage(body: unknown, status: number): string {
+  if (body && typeof body === "object" && "error" in body) {
+    const error = (body as { error?: unknown }).error;
+    if (typeof error === "string") {
+      return error;
+    }
+  }
+
+  return `analysis_request_failed_${status}`;
+}
+
 export async function analyzeChunk(options: AnalyzeChunkOptions) {
   const fetchImpl = options.fetchImpl ?? fetch;
-  const response = await fetchImpl(`${options.apiBaseUrl}/api/analyze-chunk`, {
+  const apiBaseUrl = options.apiBaseUrl.replace(/\/+$/, "");
+  const response = await fetchImpl(`${apiBaseUrl}/api/analyze-chunk`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -19,8 +31,8 @@ export async function analyzeChunk(options: AnalyzeChunkOptions) {
   });
 
   if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? `analysis_request_failed_${response.status}`);
+    const body = await response.json().catch(() => undefined);
+    throw new Error(getErrorMessage(body, response.status));
   }
 
   return AnalyzeChunkResponseSchema.parse(await response.json());

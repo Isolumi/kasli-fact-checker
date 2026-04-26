@@ -8,42 +8,55 @@ export interface SessionStore {
   clearVideo(videoId: string): Promise<void>;
 }
 
-const initialState: ExtensionSessionState = {
-  status: "no_findings",
-  findings: []
-};
+function createInitialState(): ExtensionSessionState {
+  return {
+    status: "no_findings",
+    findings: []
+  };
+}
+
+function cloneState(state: ExtensionSessionState): ExtensionSessionState {
+  return {
+    ...state,
+    findings: state.findings.map((finding) => ({
+      ...finding,
+      sources: finding.sources.map((source) => ({ ...source }))
+    }))
+  };
+}
 
 export function createChromeSessionStore(): SessionStore {
   return {
     async getState() {
       const result = await chrome.storage.session.get(STORAGE_KEY);
-      return (result[STORAGE_KEY] as ExtensionSessionState | undefined) ?? initialState;
+      const state = result[STORAGE_KEY] as ExtensionSessionState | undefined;
+      return cloneState(state ?? createInitialState());
     },
     async setState(state) {
-      await chrome.storage.session.set({ [STORAGE_KEY]: state });
+      await chrome.storage.session.set({ [STORAGE_KEY]: cloneState(state) });
     },
     async clearVideo(videoId) {
       const state = await this.getState();
       if (state.activeVideoId === videoId) {
-        await this.setState(initialState);
+        await this.setState(createInitialState());
       }
     }
   };
 }
 
-export function createMemorySessionStore(seed: ExtensionSessionState = initialState): SessionStore {
-  let state = seed;
+export function createMemorySessionStore(seed: ExtensionSessionState = createInitialState()): SessionStore {
+  let state = cloneState(seed);
 
   return {
     async getState() {
-      return state;
+      return cloneState(state);
     },
     async setState(nextState) {
-      state = nextState;
+      state = cloneState(nextState);
     },
     async clearVideo(videoId) {
       if (state.activeVideoId === videoId) {
-        state = initialState;
+        state = createInitialState();
       }
     }
   };
