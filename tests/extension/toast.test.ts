@@ -34,6 +34,7 @@ describe("showFindingToast", () => {
     showFindingToast(finding, { sendMessage });
 
     const toast = document.querySelector("[data-kasli-toast]");
+    expect(toast?.tagName).toBe("BUTTON");
     expect(toast?.textContent).toContain("Updated info found");
 
     toast?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
