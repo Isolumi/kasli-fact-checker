@@ -34,6 +34,21 @@ export function extractCaptionTracks(playerResponse: unknown): CaptionTrack[] {
     .filter((track): track is CaptionTrack => track !== null);
 }
 
+export function extractPlayerVideoId(playerResponse: unknown): string | null {
+  if (!isRecord(playerResponse)) {
+    return null;
+  }
+
+  const videoDetails = playerResponse.videoDetails;
+  if (!isRecord(videoDetails)) {
+    return null;
+  }
+
+  const videoId = videoDetails.videoId;
+
+  return typeof videoId === "string" && videoId.length > 0 ? videoId : null;
+}
+
 export async function fetchTranscriptSegments(
   track: CaptionTrack,
   fetchImpl: typeof fetch = fetch
@@ -109,22 +124,17 @@ function toCaptionTrack(value: unknown): CaptionTrack | null {
 
   const { baseUrl, languageCode, name } = value;
 
-  if (typeof baseUrl !== "string") {
+  if (typeof baseUrl !== "string" || baseUrl.length === 0) {
     return null;
   }
 
-  if (languageCode !== undefined && typeof languageCode !== "string") {
-    return null;
-  }
-
-  if (name !== undefined && typeof name !== "string") {
-    return null;
-  }
+  const normalizedLanguageCode = normalizeOptionalText(languageCode);
+  const normalizedName = normalizeCaptionTrackName(name);
 
   return {
     baseUrl,
-    ...(languageCode !== undefined ? { languageCode } : {}),
-    ...(name !== undefined ? { name } : {})
+    ...(normalizedLanguageCode !== undefined ? { languageCode: normalizedLanguageCode } : {}),
+    ...(normalizedName !== undefined ? { name: normalizedName } : {})
   };
 }
 
@@ -136,4 +146,40 @@ function parseRequiredFiniteSeconds(value: string | null): number | null {
   const seconds = Number(value);
 
   return Number.isFinite(seconds) ? seconds : null;
+}
+
+function normalizeCaptionTrackName(value: unknown): string | undefined {
+  const directText = normalizeOptionalText(value);
+  if (directText !== undefined) {
+    return directText;
+  }
+
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const simpleText = normalizeOptionalText(value.simpleText);
+  if (simpleText !== undefined) {
+    return simpleText;
+  }
+
+  if (!Array.isArray(value.runs)) {
+    return undefined;
+  }
+
+  const runsText = value.runs
+    .map((run) => (isRecord(run) && typeof run.text === "string" ? run.text : ""))
+    .join("");
+
+  return normalizeOptionalText(runsText);
+}
+
+function normalizeOptionalText(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  const text = value.replace(/\s+/g, " ").trim();
+
+  return text.length > 0 ? text : undefined;
 }

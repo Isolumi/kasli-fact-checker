@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   chooseCaptionTrack,
   extractCaptionTracks,
+  extractPlayerVideoId,
   parseTimedTextXml,
   resolveVideoMetadata
 } from "../../src/extension/transcriptExtractor";
@@ -43,6 +44,7 @@ describe("transcriptExtractor", () => {
               null,
               { baseUrl: 123, languageCode: "en", name: "Bad URL" },
               { baseUrl: "https://example.com/no-name", name: 42 },
+              { baseUrl: "https://example.com/no-language", languageCode: 42 },
               { baseUrl: "https://example.com/en", languageCode: "en", name: "English" },
               { baseUrl: "https://example.com/es", languageCode: "es" }
             ]
@@ -50,9 +52,53 @@ describe("transcriptExtractor", () => {
         }
       })
     ).toEqual([
+      { baseUrl: "https://example.com/no-name" },
+      { baseUrl: "https://example.com/no-language" },
       { baseUrl: "https://example.com/en", languageCode: "en", name: "English" },
       { baseUrl: "https://example.com/es", languageCode: "es" }
     ]);
+  });
+
+  it("normalizes YouTube renderer caption track names", () => {
+    expect(
+      extractCaptionTracks({
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            captionTracks: [
+              {
+                baseUrl: "https://example.com/simple",
+                languageCode: "en",
+                name: { simpleText: "English" }
+              },
+              {
+                baseUrl: "https://example.com/runs",
+                name: { runs: [{ text: "English" }, { text: " (United States)" }] }
+              },
+              {
+                baseUrl: "https://example.com/unknown",
+                name: { unexpected: "shape" }
+              }
+            ]
+          }
+        }
+      })
+    ).toEqual([
+      { baseUrl: "https://example.com/simple", languageCode: "en", name: "English" },
+      { baseUrl: "https://example.com/runs", name: "English (United States)" },
+      { baseUrl: "https://example.com/unknown" }
+    ]);
+  });
+
+  it("extracts the player response video ID from valid shapes", () => {
+    expect(extractPlayerVideoId({ videoDetails: { videoId: "abc123" } })).toBe("abc123");
+  });
+
+  it("returns null for missing or invalid player response video IDs", () => {
+    expect(extractPlayerVideoId(null)).toBeNull();
+    expect(extractPlayerVideoId({})).toBeNull();
+    expect(extractPlayerVideoId({ videoDetails: null })).toBeNull();
+    expect(extractPlayerVideoId({ videoDetails: { videoId: 123 } })).toBeNull();
+    expect(extractPlayerVideoId({ videoDetails: { videoId: "" } })).toBeNull();
   });
 
   it("parses YouTube timedtext XML into transcript segments", () => {
