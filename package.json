@@ -7,7 +7,10 @@
     "dev:server": "tsx watch src/server/index.ts",
     "build": "npm run build:server && npm run build:extension",
     "build:server": "tsup src/server/index.ts --format esm --platform node --out-dir dist/server",
-    "build:extension": "vite build --config src/extension/vite.config.ts",
+    "build:extension": "npm run build:extension:app && npm run build:extension:content && npm run build:extension:bridge",
+    "build:extension:app": "vite build --config src/extension/vite.config.ts --mode app",
+    "build:extension:content": "vite build --config src/extension/vite.config.ts --mode content",
+    "build:extension:bridge": "vite build --config src/extension/vite.config.ts --mode bridge",
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"
