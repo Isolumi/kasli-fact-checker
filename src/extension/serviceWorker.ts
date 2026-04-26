@@ -11,8 +11,8 @@ import type { AnalyzeChunkRequest, AnalyzeChunkResponse, Finding, TranscriptChun
 
 interface TranscriptPayload {
   videoId: string;
-  videoTitle?: string;
-  channelName?: string;
+  title?: string;
+  channel?: string;
   chunks: TranscriptChunk[];
 }
 
@@ -83,8 +83,8 @@ export function createScanCoordinator(options: ScanCoordinatorOptions) {
         const request: AnalyzeChunkRequest = {
           videoId: payload.videoId,
           chunk,
-          ...(payload.videoTitle ? { videoTitle: payload.videoTitle } : {}),
-          ...(payload.channelName ? { channelName: payload.channelName } : {})
+          ...(payload.title ? { videoTitle: payload.title } : {}),
+          ...(payload.channel ? { channelName: payload.channel } : {})
         };
 
         try {
